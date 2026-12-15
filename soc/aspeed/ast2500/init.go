@@ -46,7 +46,10 @@ func Init() {
 
 	ARM.Init()
 	// ARM1176 single-core: no EnableSMP.
-	// MMU deferred: ARM.InitMMU() can be added when exception handling works.
+
+	// required by LDREX/STREX, see the package documentation
+	ARM.InitMMU()
+	ARM.EnableCache()
 
 	VIC.Init()
 	// Interrupts stay masked: applications call arm.ServiceInterrupts()
