@@ -11,6 +11,7 @@
 //
 // The following architectures/cores are supported/tested:
 //   - ARMv7-A / Cortex-A7 (single-core)
+//   - ARMv6 / ARM1176JZ-S (single-core, no VFP)
 //   - ARMv5TEJ / ARM926EJ-S (single-core, no VFP)
 //
 // This package is only meant to be used with `GOOS=tamago GOARCH=arm` as
@@ -43,6 +44,9 @@ type CPU struct {
 	TimerMultiplier float64
 	// Timer offset in nanoseconds
 	TimerOffset int64
+
+	// ARMv6 core (e.g. ARM1176JZ-S) with no cache level ID registers
+	armv6 bool
 
 	// instruction sets
 	arm     bool
