@@ -13,7 +13,7 @@
 // console (115200 8N1) and enters the ELF in System or Supervisor mode with
 // the MMU off. Build with:
 //
-//	GOOS=tamago GOOSPKG=github.com/usbarmory/tamago GOARCH=arm GOARM=5 \
+//	GOOS=tamago GOOSPKG=github.com/usbarmory/tamago GOARCH=arm GOARM=6,softfloat \
 //	  ${TAMAGO} build -ldflags "-T 0x80010000 -R 0x1000" main.go
 //
 // This package is only meant to be used with `GOOS=tamago GOARCH=arm` as

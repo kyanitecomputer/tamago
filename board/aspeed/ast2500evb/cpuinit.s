@@ -13,7 +13,7 @@
 // ARM1176JZS specifics:
 //   - VBAR (Security Extensions) holds the exception vectors at RamStart;
 //     address 0 is the SPI flash and must not be written
-//   - GOARM=5: no exclusive monitor with the MMU off, and no VFP unit
+//   - GOARM=6,softfloat: no VFP unit, the MMU is enabled by ast2500.Init
 
 //go:build linkcpuinit
 
