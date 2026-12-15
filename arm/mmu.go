@@ -148,6 +148,10 @@ func (cpu *CPU) InitMMU() {
 // argument in case virtual memory is required, otherwise a flat 1:1 mapping is
 // set.
 func (cpu *CPU) ConfigureMMU(start, end, alias, flags uint32) {
+	cpu.configureMMU(start, end, alias, flags, cpu.FlushDataCache)
+}
+
+func (cpu *CPU) configureMMU(start, end, alias, flags uint32, flush func()) {
 	l1pageTableStart := cpu.vbar + l1pageTableOffset
 
 	start = start >> 20
@@ -172,11 +176,11 @@ func (cpu *CPU) ConfigureMMU(start, end, alias, flags uint32) {
 		reg.Write(page, pa|flags)
 	}
 
-	cpu.FlushDataCache()
+	flush()
 	cpu.FlushTLBs()
 }
 
-func (cpu *CPU) updateMMU(start uint32, end uint32, pos int, mask int, val uint32) {
+func (cpu *CPU) updateMMU(start uint32, end uint32, pos int, mask int, val uint32, flush func()) {
 	l1pageTableStart := cpu.vbar + l1pageTableOffset
 
 	start = start >> 20
@@ -191,28 +195,36 @@ func (cpu *CPU) updateMMU(start uint32, end uint32, pos int, mask int, val uint3
 		reg.SetN(page, pos, mask, val)
 	}
 
-	cpu.FlushDataCache()
+	flush()
 	cpu.FlushTLBs()
 }
 
 // SetAccessPermissions (re)configures the first-level translation tables for
 // the provided memory range with the argument domain and access permissions.
 func (cpu *CPU) SetAccessPermissions(start, end, ap, domain uint32) {
-	cpu.updateMMU(start, end, 5, 0b1101111, (ap<<5)|(domain&0xf))
+	cpu.setAccessPermissions(start, end, ap, domain, cpu.FlushDataCache)
+}
+
+func (cpu *CPU) setAccessPermissions(start, end, ap, domain uint32, flush func()) {
+	cpu.updateMMU(start, end, 5, 0b1101111, (ap<<5)|(domain&0xf), flush)
 }
 
 // SetAttributes (re)configures the first-level translation tables for the
 // provided memory range with the argument attribute flags.
 func (cpu *CPU) SetAttributes(start, end, flags uint32) {
+	cpu.setAttributes(start, end, flags, cpu.FlushDataCache)
+}
+
+func (cpu *CPU) setAttributes(start, end, flags uint32, flush func()) {
 	mask := TTE_NS | TTE_SUPERSECTION | TTE_EXECUTE_NEVER | TTE_CACHEABLE |
 		TTE_BUFFERABLE | TTE_SECTION | TTE_PAGE_TABLE
 
-	cpu.updateMMU(start, end, 0, int(mask), flags)
+	cpu.updateMMU(start, end, 0, int(mask), flags, flush)
 }
 
 // SetAttribute (re)configures the bits selected by mask to the corresponding
 // bits of val on the first-level translation tables for the provided memory
 // range.
 func (cpu *CPU) SetAttribute(start, end, mask, val uint32) {
-	cpu.updateMMU(start, end, 0, int(mask), val)
+	cpu.updateMMU(start, end, 0, int(mask), val, cpu.FlushDataCache)
 }
