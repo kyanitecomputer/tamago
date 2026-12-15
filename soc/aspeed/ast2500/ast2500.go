@@ -43,7 +43,7 @@ import (
 var SiliconRevision uint32
 
 // ARM processor instance.
-var ARM = &arm.CPU{}
+var ARM = &arm.CPU6{}
 
 // VIC is the Vectored Interrupt Controller.
 var VIC = &intc.INTC{
