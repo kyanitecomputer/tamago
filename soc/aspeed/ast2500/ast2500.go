@@ -18,14 +18,18 @@
 // ARM1176JZS implements the Security Extensions and with them VBAR, which
 // arm.CPU.Init points at RamStart: address 0 stays the SPI flash.
 //
+// The MMU is enabled before the runtime starts (cpuinit, see arm.earlyMMU) and
+// Init maps it with arm.CPU.InitMMU and enables the caches: RAM is
+// non-shareable write-back normal memory, everything else strongly ordered.
+// LDREX/STREX on non-shareable memory use the local exclusive monitor, with
+// the MMU off all accesses are strongly ordered and would need a global
+// monitor the AST2500 lacks.
+//
 // Build with:
 //
-//	GOOS=tamago GOARCH=arm GOARM=5
+//	GOOS=tamago GOARCH=arm GOARM=6,softfloat
 //
-// With the MMU off, ARMv6 LDREX/STREX need a global exclusive monitor, which
-// the AST2500 lacks: a GOARM=6 image hangs in its first atomic operation.
-// GOARM=5 selects single-processor atomics and the soft-float ABI; the
-// ARM1176JZS has no VFP unit either.
+// The ARM1176JZS has no VFP unit, which the softfloat option leaves disabled.
 //
 // This package is only meant to be used with `GOOS=tamago GOARCH=arm` as
 // supported by the TamaGo framework for bare metal Go, see

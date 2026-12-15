@@ -11,7 +11,7 @@
 //
 // Build with:
 //
-//	GOOS=tamago GOARCH=arm GOARM=5 \
+//	GOOS=tamago GOARCH=arm GOARM=6,softfloat \
 //	  go tool tamago build \
 //	    -tags linkcpuinit \
 //	    -ldflags "-T 0x80010000 -R 0x1000" \
