@@ -75,9 +75,10 @@ func (cpu *CPU) initL1Table(entry int, ttbr uint32, section uint32) {
 			base := l2pageTableStart + l2pageTableSize*4
 
 			// use L2 table to end non-executable boundary
-			// precisely at textStart
-			reg.Write(page, base|TTE_PAGE_TABLE)
+			// precisely at textStart, the table is filled before
+			// it is linked in case the MMU is already enabled
 			cpu.initL2Table(0, base, addr)
+			reg.Write(page, base|TTE_PAGE_TABLE)
 		case addr >= ramStart && addr < textEnd:
 			reg.Write(page, addr|MemoryRegion)
 		case addr >= ramStart && addr < ramEnd:
