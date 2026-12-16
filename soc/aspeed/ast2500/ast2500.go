@@ -25,6 +25,14 @@
 // the MMU off all accesses are strongly ordered and would need a global
 // monitor the AST2500 lacks.
 //
+// The runtime idles the CPU until its next timer deadline: Timer 2 is armed as
+// one-shot alarm and the CPU waits for an interrupt. Interrupts are otherwise
+// serviced by the application, through the VIC and ARM instances:
+//
+//	VIC.Register(irq, handler)
+//	VIC.EnableIRQ(irq)
+//	go ARM.ServiceInterrupts(VIC.Service)
+//
 // Build with:
 //
 //	GOOS=tamago GOARCH=arm GOARM=6,softfloat
@@ -40,6 +48,13 @@ import (
 	"github.com/usbarmory/tamago/arm"
 	"github.com/usbarmory/tamago/soc/aspeed/intc"
 	"github.com/usbarmory/tamago/soc/aspeed/uart"
+	"github.com/usbarmory/tamago/soc/aspeed/wdt"
+)
+
+// Watchdog timer register blocks (AST2500 datasheet, chapter 41).
+const (
+	WDT1_BASE = 0x1e785000
+	wdtStride = 0x20
 )
 
 // SiliconRevision holds the hardware revision read from SCU7C bits[23:16].
@@ -56,6 +71,13 @@ var VIC = &intc.INTC{
 
 // SCU is the System Control Unit peripheral accessor (chiptool-generated type).
 var SCU = &Scu{Base: uintptr(SCU_BASE)}
+
+// WDT1, WDT2 and WDT3 are the watchdog timers.
+var (
+	WDT1 = &wdt.WDT{Base: WDT1_BASE}
+	WDT2 = &wdt.WDT{Base: WDT1_BASE + wdtStride}
+	WDT3 = &wdt.WDT{Base: WDT1_BASE + 2*wdtStride}
+)
 
 // UART5 is the primary console UART (16550-compatible, 115200-8N1).
 var UART5 = &uart.UART{

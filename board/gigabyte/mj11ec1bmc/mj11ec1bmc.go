@@ -32,6 +32,7 @@ var (
 	ARM   = ast2500.ARM
 	UART5 = ast2500.UART5
 	VIC   = ast2500.VIC
+	WDT1  = ast2500.WDT1
 )
 
 // Init takes care of the lower level SoC initialization triggered early in
