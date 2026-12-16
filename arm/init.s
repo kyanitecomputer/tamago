@@ -41,5 +41,8 @@ after_eret:
 	WORD	$0xe321f0df	// msr CPSR_c, 0xdf
 
 	MOVW	R3, R13
+#ifdef GOARM_6
+	BL	·earlyMMU(SB)
+#endif
 	B	_rt0_tamago_start(SB)
 

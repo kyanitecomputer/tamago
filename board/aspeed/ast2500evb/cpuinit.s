@@ -49,6 +49,12 @@ TEXT cpuinit(SB),NOSPLIT|NOFRAME,$0
 	// Step 4: Zero BSS.
 	BL	clearBSS(SB)
 
+	// Step 5: Enable the MMU, the runtime issues atomic operations before
+	// the SoC initialization (see arm.earlyMMU).
+#ifdef GOARM_6
+	BL	github·com∕usbarmory∕tamago∕arm·earlyMMU(SB)
+#endif
+
 	B	_rt0_tamago_start(SB)
 
 // clearBSS zeroes .bss and .noptrbss sections.
