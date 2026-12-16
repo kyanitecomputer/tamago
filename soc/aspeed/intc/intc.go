@@ -7,17 +7,23 @@
 // that can be found in the LICENSE file.
 
 // Package intc implements a driver for the ASPEED VIC (Vectored Interrupt
-// Controller) present on AST2400 and AST2500 SoCs.
+// Controller) present on AST2400 and AST2500 SoCs, adopting the following
+// reference specifications:
+//   - AST2500/AST2520 A2 Datasheet v1.8 (Jul 2020), chapter 20
 //
-// Physical base address: 0x1E6C0000
-// IRQ count: 51 (AST2400), 64 (AST2500)
+// The VIC routes up to 64 sources to the ARM IRQ or FIQ input, each source has
+// a hardwired trigger type: level sensitive sources follow their peripheral,
+// edge triggered ones (e.g. the timers) are latched by the VIC until cleared.
 //
-// The VIC provides two register blocks:
-//   Legacy (base+0x00): covers IRQ0–31 only
-//   New Mapping (base+0x80): covers IRQ0–31 (low) and IRQ32–63 (high)
+// IRQs 0-31 are accessed through the legacy register mapping at the VIC base,
+// IRQs 32-63 through the high words of the new mapping at offset 0x80.
 //
-// This driver uses the Legacy block for Timer IRQs (IRQ 16 and 17) and the
-// New Mapping high registers for IRQs 32–63 on AST2500.
+// Interrupts are serviced by the application as follows, in a goroutine that
+// the IRQ exception wakes up:
+//
+//	VIC.Register(irq, handler)
+//	VIC.EnableIRQ(irq)
+//	go cpu.ServiceInterrupts(VIC.Service)
 //
 // Note: AST2600 uses an ARM GIC instead (arm/gic package).
 //
@@ -27,83 +33,161 @@
 package intc
 
 import (
+	"math/bits"
+
 	"github.com/usbarmory/tamago/internal/reg"
 )
 
-// VIC register offsets from base address (0x1E6C0000).
-const (
-	// Legacy mapping — IRQ0–31 only.
-	irqStatus    = 0x00 // IRQ Status (active + enabled)
-	fiqStatus    = 0x04 // FIQ Status
-	rawStatus    = 0x08 // Raw Interrupt Status (pre-mask)
-	intSelect    = 0x0C // Interrupt Selection (0=IRQ, 1=FIQ)
-	intEnable    = 0x10 // Interrupt Enable (W1S — write 1 to enable)
-	intEnClear   = 0x14 // Interrupt Enable Clear (W1C — write 1 to disable)
-	softInt      = 0x18 // Software Interrupt
-	softIntClear = 0x1C // Software Interrupt Clear
-	edgeIntClear = 0x38 // Edge-triggered Interrupt Clear
+// IRQs is the number of interrupt sources.
+const IRQs = 64
 
-	// New Mapping — Low (IRQ0–31) and High (IRQ32–63) word pairs.
-	// Used for AST2500 where IRQ 32–63 may be needed.
-	newIRQStatusL  = 0x80
-	newIRQStatusH  = 0x84
-	newIntEnableL  = 0xA0
-	newIntEnableH  = 0xA4
-	newIntEnClearL = 0xA8
-	newIntEnClearH = 0xAC
-)
+// irqsPerBank is the number of interrupt sources of each register word.
+const irqsPerBank = 32
+
+// bank holds the VIC register offsets of 32 interrupt sources, the low word
+// uses the legacy mapping and the high one the new mapping.
+type bank struct {
+	status    uint32 // IRQ status, after masking
+	enable    uint32 // interrupt enable (write 1 to set)
+	disable   uint32 // interrupt enable clear (write 1 to clear)
+	soft      uint32 // software interrupt (write 1 to set)
+	softClear uint32 // software interrupt clear (write 1 to clear)
+	sense     uint32 // trigger type, 1 for level and 0 for edge
+	edgeClear uint32 // edge detection clear (write 1 to clear)
+	route     uint32 // interrupt selection, 0 for IRQ and 1 for FIQ
+}
+
+var banks = [IRQs / irqsPerBank]bank{
+	{
+		status:    0x00,
+		enable:    0x10,
+		disable:   0x14,
+		soft:      0x18,
+		softClear: 0x1c,
+		sense:     0x24,
+		edgeClear: 0x38,
+		route:     0x0c,
+	},
+	{
+		status:    0x84,
+		enable:    0xa4,
+		disable:   0xac,
+		soft:      0xb4,
+		softClear: 0xbc,
+		sense:     0xc4,
+		edgeClear: 0xdc,
+		route:     0x9c,
+	},
+}
 
 // INTC represents an ASPEED VIC instance.
 type INTC struct {
-	// Base address of the VIC (0x1E6C0000).
+	// Base address of the VIC (0x1e6c0000).
 	Base uint32
+
+	handlers [IRQs]func()
 }
 
-// Init disables all interrupt sources. Call once before enabling specific IRQs.
+func (hw *INTC) locate(n int) (b bank, mask uint32) {
+	if n < 0 || n >= IRQs {
+		panic("invalid VIC interrupt source")
+	}
+
+	return banks[n/irqsPerBank], 1 << uint(n%irqsPerBank)
+}
+
+// Init disables all interrupt sources, routes them to IRQ and discards stale
+// edge detections.
 func (hw *INTC) Init() {
-	// Disable all IRQ0–31.
-	reg.Write(hw.Base+intEnClear, 0xFFFFFFFF)
-	// Disable all IRQ32–63 (AST2500 only; write is safe on AST2400 too).
-	reg.Write(hw.Base+newIntEnClearH, 0xFFFFFFFF)
-	// Ensure all interrupts route to IRQ (not FIQ).
-	reg.Write(hw.Base+intSelect, 0)
+	for _, b := range banks {
+		reg.Write(hw.Base+b.disable, 0xffffffff)
+		reg.Write(hw.Base+b.route, 0)
+		reg.Write(hw.Base+b.softClear, 0xffffffff)
+		reg.Write(hw.Base+b.edgeClear, 0xffffffff)
+	}
+}
+
+// Register sets the function called by Service when interrupt source n is
+// active, it does not enable the source.
+func (hw *INTC) Register(n int, handler func()) {
+	hw.locate(n)
+	hw.handlers[n] = handler
 }
 
 // EnableIRQ enables forwarding of interrupt source n to the CPU.
-// Valid range: 0–31 (Legacy registers) or 32–63 (New Mapping High registers).
 func (hw *INTC) EnableIRQ(n int) {
-	if n < 32 {
-		reg.Write(hw.Base+intEnable, 1<<uint(n))
-	} else {
-		reg.Write(hw.Base+newIntEnableH, 1<<uint(n-32))
-	}
+	b, mask := hw.locate(n)
+
+	// an old edge detection would take effect as soon as enabled (VIC38)
+	hw.clear(b, mask)
+	reg.Write(hw.Base+b.enable, mask)
 }
 
 // DisableIRQ disables forwarding of interrupt source n.
 func (hw *INTC) DisableIRQ(n int) {
-	if n < 32 {
-		reg.Write(hw.Base+intEnClear, 1<<uint(n))
-	} else {
-		reg.Write(hw.Base+newIntEnClearH, 1<<uint(n-32))
-	}
+	b, mask := hw.locate(n)
+	reg.Write(hw.Base+b.disable, mask)
+}
+
+// ClearIRQ clears the edge detection and the software interrupt of source n,
+// level sensitive sources stay active until their peripheral releases them.
+func (hw *INTC) ClearIRQ(n int) {
+	b, mask := hw.locate(n)
+	hw.clear(b, mask)
+}
+
+func (hw *INTC) clear(b bank, mask uint32) {
+	reg.Write(hw.Base+b.softClear, mask)
+	reg.Write(hw.Base+b.edgeClear, mask)
+}
+
+// TriggerIRQ raises source n by software, the VIC forwards it if enabled.
+func (hw *INTC) TriggerIRQ(n int) {
+	b, mask := hw.locate(n)
+	reg.Write(hw.Base+b.soft, mask)
+}
+
+// LevelSensitive returns whether source n is level sensitive, rather than edge
+// triggered.
+func (hw *INTC) LevelSensitive(n int) bool {
+	b, mask := hw.locate(n)
+	return reg.Read(hw.Base+b.sense)&mask != 0
 }
 
 // CurrentIRQ returns the lowest-numbered active, enabled interrupt, or -1 if
-// no interrupt is pending. Called from the ARM IRQ exception handler (ISR).
+// no interrupt is pending.
 func (hw *INTC) CurrentIRQ() int {
-	// Check legacy IRQ0–31.
-	status := reg.Read(hw.Base + irqStatus)
-	for i := 0; i < 32; i++ {
-		if status&(1<<uint(i)) != 0 {
-			return i
+	for i, b := range banks {
+		if status := reg.Read(hw.Base + b.status); status != 0 {
+			return i*irqsPerBank + bits.TrailingZeros32(status)
 		}
 	}
-	// Check high IRQ32–63 (New Mapping).
-	statusH := reg.Read(hw.Base + newIRQStatusH)
-	for i := 0; i < 32; i++ {
-		if statusH&(1<<uint(i)) != 0 {
-			return i + 32
-		}
-	}
+
 	return -1
+}
+
+// Service calls the handler of every interrupt source active when it is
+// called, it is meant as argument of the ServiceInterrupts method of the ARM
+// CPU instance. Sources which become active meanwhile raise a new IRQ.
+//
+// Edge detections and software interrupts are cleared before the handler
+// runs, level sensitive sources must be released by their handler. A source
+// without handler is disabled, as it could not be released.
+func (hw *INTC) Service() {
+	for i, b := range banks {
+		status := reg.Read(hw.Base + b.status)
+
+		for status != 0 {
+			n := i*irqsPerBank + bits.TrailingZeros32(status)
+			status &= status - 1
+
+			hw.ClearIRQ(n)
+
+			if handler := hw.handlers[n]; handler != nil {
+				handler()
+			} else {
+				hw.DisableIRQ(n)
+			}
+		}
+	}
 }
