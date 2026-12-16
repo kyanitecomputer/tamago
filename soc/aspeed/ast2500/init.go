@@ -9,6 +9,7 @@
 package ast2500
 
 import (
+	"runtime/goos"
 	_ "unsafe"
 
 	"github.com/usbarmory/tamago/arm"
@@ -47,14 +48,17 @@ func Init() {
 	ARM.Init()
 	// ARM1176 single-core: no EnableSMP.
 
+	goos.Idle = idle
+
 	// required by LDREX/STREX, see the package documentation
 	ARM.InitMMU()
 	ARM.EnableCache()
 
 	VIC.Init()
-	// Interrupts stay masked: applications call arm.ServiceInterrupts()
-	// to handle them.
+	// Interrupts stay masked: applications call ARM.ServiceInterrupts()
+	// with VIC.Service to handle them.
 
 	EnableUART5Clock()
 	initTimers()
+	initAlarm()
 }

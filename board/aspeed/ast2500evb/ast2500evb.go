@@ -37,25 +37,22 @@ var (
 	UART5 = ast2500.UART5
 	VIC   = ast2500.VIC
 	ARM   = ast2500.ARM
+	WDT1  = ast2500.WDT1
 )
 
 // Init performs board-level hardware initialization triggered early in
 // runtime setup (post Go-World start).
 //
-// Applications must call arm.ServiceInterrupts with an ISR function to enable
-// interrupt delivery for the scheduler timer tick:
+// The runtime idles the CPU on Timer 2. Applications service other interrupts
+// by registering handlers with the VIC and running the interrupt service
+// goroutine:
 //
-//	arm.ServiceInterrupts(func() {
-//	    if id := ast2500.VIC.CurrentIRQ(); id == ast2500.TIMER2_IRQ {
-//	        ast2500.AckTimerIRQ()
-//	    }
-//	})
+//	VIC.Register(irq, handler)
+//	VIC.EnableIRQ(irq)
+//	go ARM.ServiceInterrupts(VIC.Service)
 //
 //go:linkname Init runtime/goos.Hwinit1
 func Init() {
 	ast2500.Init()
 	ast2500.UART5.Init()
-	// Timer2 IRQ is configured by initTimers() but not enabled in the VIC here.
-	// Enable it from application code after arm.ServiceInterrupts is running.
-	// ast2500.VIC.EnableIRQ(ast2500.TIMER2_IRQ)
 }
