@@ -1,0 +1,108 @@
+// ASPEED watchdog timer driver for tamago/arm
+// https://github.com/usbarmory/tamago
+//
+// Copyright (c) The TamaGo Authors. All Rights Reserved.
+//
+// Use of this source code is governed by the license
+// that can be found in the LICENSE file.
+
+// Package wdt implements a driver for the ASPEED watchdog timers present on
+// AST2400 and AST2500 SoCs, adopting the following reference specifications:
+//   - AST2500/AST2520 A2 Datasheet v1.8 (Jul 2020), chapter 41
+//
+// Each of the three 32-bit down counters runs at 1 MHz and resets the SoC when
+// it is not restarted before it reaches zero. The registers of the counters
+// are 0x20 apart from the base address of the first one (0x1e785000).
+//
+// This package is only meant to be used with `GOOS=tamago GOARCH=arm` as
+// supported by the TamaGo framework for bare metal Go, see
+// https://github.com/usbarmory/tamago.
+package wdt
+
+import (
+	"math"
+	"time"
+
+	"github.com/usbarmory/tamago/internal/reg"
+)
+
+// WDT registers
+const (
+	WDT_COUNTER = 0x00
+	WDT_RELOAD  = 0x04
+
+	WDT_RESTART = 0x08
+	// restartKey reloads the counter, when written to WDT_RESTART.
+	restartKey = 0x4755
+
+	WDT_CTRL          = 0x0c
+	CTRL_RESET_MODE   = 5
+	CTRL_CLK_1MHZ     = 4
+	CTRL_RESET_ENABLE = 1
+	CTRL_ENABLE       = 0
+)
+
+// counter frequency
+const counterHz = 1_000_000
+
+// ResetMode selects what a timeout resets.
+type ResetMode uint32
+
+const (
+	// ResetSoC resets the SoC peripherals enabled in the reset mask
+	// register, the ARM among them by default, and keeps the DRAM
+	// controller running.
+	ResetSoC ResetMode = 0b00
+	// ResetFullChip resets the whole chip.
+	ResetFullChip ResetMode = 0b01
+	// ResetARM resets the ARM CPU only.
+	ResetARM ResetMode = 0b10
+)
+
+// WDT represents a watchdog timer instance.
+type WDT struct {
+	// Base register of the timer (e.g. 0x1e785000 for WDT1, 0x1e785020 for
+	// WDT2 and 0x1e785040 for WDT3).
+	Base uint32
+}
+
+// Start arms the watchdog to reset the chip, as per argument mode, unless
+// [WDT.Kick] is called within the argument timeout, which is limited to
+// about 71 minutes. A timeout expires once and disables the watchdog.
+func (hw *WDT) Start(timeout time.Duration, mode ResetMode) {
+	ticks := uint64(timeout) * counterHz / uint64(time.Second)
+	ticks = min(ticks, math.MaxUint32)
+
+	reg.Write(hw.Base+WDT_RELOAD, uint32(ticks))
+	hw.Kick()
+
+	ctrl := uint32(mode)<<CTRL_RESET_MODE |
+		1<<CTRL_CLK_1MHZ |
+		1<<CTRL_RESET_ENABLE |
+		1<<CTRL_ENABLE
+
+	reg.Write(hw.Base+WDT_CTRL, ctrl)
+}
+
+// Kick restarts the counter from the timeout set by [WDT.Start].
+func (hw *WDT) Kick() {
+	reg.Write(hw.Base+WDT_RESTART, restartKey)
+}
+
+// Stop disables the watchdog.
+func (hw *WDT) Stop() {
+	reg.Clear(hw.Base+WDT_CTRL, CTRL_ENABLE)
+	reg.Clear(hw.Base+WDT_CTRL, CTRL_RESET_ENABLE)
+}
+
+// Remaining returns the time left before the timeout.
+func (hw *WDT) Remaining() time.Duration {
+	ticks := reg.Read(hw.Base + WDT_COUNTER)
+	return time.Duration(ticks) * time.Second / counterHz
+}
+
+// Reset resets the chip, as per argument mode, within a millisecond. The
+// function returns before the reset takes place.
+func (hw *WDT) Reset(mode ResetMode) {
+	hw.Start(time.Millisecond, mode)
+}
