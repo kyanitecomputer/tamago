@@ -24,6 +24,7 @@ func irq_disable(spsr bool)
 func fiq_enable(spsr bool)
 func fiq_disable(spsr bool)
 func wfi()
+func wfi_v6()
 
 // EnableInterrupts unmasks IRQ interrupts in the current or saved program
 // status.
@@ -49,7 +50,8 @@ func (cpu *CPU) DisableFastInterrupts(saved bool) {
 	fiq_disable(saved)
 }
 
-// WaitInterrupt suspends execution until an interrupt is received.
+// WaitInterrupt suspends execution until an interrupt is received, which
+// wakes the processor even when IRQs are masked.
 func (cpu *CPU) WaitInterrupt() {
 	wfi()
 }

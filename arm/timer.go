@@ -125,7 +125,7 @@ func (cpu *CPU) SetAlarm(ns int64) {
 // for reporting by [CPU.IdleTime].
 func (cpu *CPU) Idle() {
 	start := read_cntpct()
-	wfi()
+	cpu.WaitInterrupt()
 	cpu.idle += read_cntpct() - start
 }
 

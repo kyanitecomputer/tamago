@@ -8,6 +8,11 @@
 
 package arm
 
+import (
+	"math"
+	"runtime/goos"
+)
+
 // defined in cache_v6.s
 func cache_invalidate_v6()
 func cache_enable_v6()
@@ -62,4 +67,26 @@ func (cpu *CPU6) SetAttributes(start, end, flags uint32) {
 // SetAttribute is [CPU.SetAttribute] with ARMv6 cache maintenance.
 func (cpu *CPU6) SetAttribute(start, end, mask, val uint32) {
 	cpu.updateMMU(start, end, 0, int(mask), val, cpu.FlushDataCache)
+}
+
+// WaitInterrupt suspends execution until an interrupt is received, which
+// wakes the processor even when IRQs are masked.
+//
+// It waits through the CP15 operation, as the WFI hint instruction might not
+// halt the core.
+func (cpu *CPU6) WaitInterrupt() {
+	wfi_v6()
+}
+
+// DefaultIdleGovernor is the default CPU idle time management function.
+func (cpu *CPU6) DefaultIdleGovernor(pollUntil int64) {
+	if pollUntil == math.MaxInt64 {
+		cpu.WaitInterrupt()
+	}
+}
+
+// Init performs initialization of an ARMv6 core instance, see [CPU.Init].
+func (cpu *CPU6) Init() {
+	cpu.CPU.Init()
+	goos.Idle = cpu.DefaultIdleGovernor
 }
