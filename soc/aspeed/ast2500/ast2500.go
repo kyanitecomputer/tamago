@@ -33,6 +33,10 @@
 //	VIC.EnableIRQ(irq)
 //	go ARM.ServiceInterrupts(VIC.Service)
 //
+// crypto/rand is fed by the SCU random number generator, hashed and checked by
+// health tests. Init runs the startup tests, if they fail crypto/rand panics
+// instead of returning weak data and RNGError tells why.
+//
 // Build with:
 //
 //	GOOS=tamago GOARCH=arm GOARM=6,softfloat
