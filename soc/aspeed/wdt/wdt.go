@@ -35,6 +35,15 @@ const (
 	// restartKey reloads the counter, when written to WDT_RESTART.
 	restartKey = 0x4755
 
+	WDT_STATUS = 0x10
+	// STATUS_TIMEOUT is set when the counter reached zero.
+	STATUS_TIMEOUT = 0
+
+	WDT_CLEAR = 0x14
+	// clearAll clears the timeout, boot source and interrupt status (bit 0)
+	// and, with the key 0x3b in bits 7:1, the event counter.
+	clearAll = 0x3b<<1 | 1
+
 	WDT_CTRL          = 0x0c
 	CTRL_RESET_MODE   = 5
 	CTRL_CLK_1MHZ     = 4
@@ -93,6 +102,18 @@ func (hw *WDT) Kick() {
 func (hw *WDT) Stop() {
 	reg.Clear(hw.Base+WDT_CTRL, CTRL_ENABLE)
 	reg.Clear(hw.Base+WDT_CTRL, CTRL_RESET_ENABLE)
+}
+
+// TimedOut returns whether the counter timed out since the status (WDT10) was
+// last cleared. That includes the timeout that reset the chip, as the status is
+// not cleared by the resets the watchdogs cause.
+func (hw *WDT) TimedOut() bool {
+	return reg.Get(hw.Base+WDT_STATUS, STATUS_TIMEOUT)
+}
+
+// ClearTimeout clears the timeout status and its event counter (WDT14).
+func (hw *WDT) ClearTimeout() {
+	reg.Write(hw.Base+WDT_CLEAR, clearAll)
 }
 
 // Remaining returns the time left before the timeout.
