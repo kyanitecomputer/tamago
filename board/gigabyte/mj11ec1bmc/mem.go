@@ -14,7 +14,7 @@ import _ "unsafe"
 
 // The BMC has 512 MiB of DDR4 at 0x80000000. With ECC on and the 32 MiB VGA
 // carve-out at its top, the loader leaves the first 424 MiB usable. The last
-// MiB of them is not given to the runtime, see [Retained].
+// two MiB of them are not given to the runtime, see [DMA] and [Retained].
 //
 //go:linkname ramSize runtime/goos.RamSize
-var ramSize uint32 = 0x1a800000 - RetainedSize
+var ramSize uint32 = 0x1a800000 - DMASize - RetainedSize
