@@ -12,22 +12,16 @@
 // otherwise do. It suits loading the image directly into DRAM (e.g. via
 // JTAG); for NOR boot a relocating stage is required instead.
 //
-// The register offsets, the cache-enable value and the DDR controller
-// timing/configuration values are taken verbatim from the Nuclei freeloader.S
-// (Copyright Nuclei System Technologies) shipped with the FSL91030 vendor SDK.
-// The DDR timing values are opaque vendor-provided constants with no documented
-// bit-level meaning and are therefore reproduced as-is; the offsets they are
-// written to are named below for clarity.
+// The register addresses and values written to the DDR controller and QSPI0
+// come from Nuclei's freeloader for the FSL91030M; they are hardware facts and
+// are expressed here as our own table (initTable) replayed by a short loop.
+// The DDR timing values have no documented bit-level meaning, so the registers
+// carry positional names (TIMING0, REG0, ...).
 //
 // Sequence: disable cache, initialize DDR, configure the QSPI0 clock,
 // enable cache, disable interrupts and enable the FPU, set the stack to the
 // top of DRAM and jump to the runtime entry. No stack is available during
-// DDR init; register usage:
-//   X14 (A4): DDR controller base, constant
-//   X15 (A5): working register, DDR config values
-//   X12 (A2): 8192, used for multiple timing registers
-//   X13 (A3): derived timing value, reused for REG3
-//   X11 (A1): working register, more timing/config values
+// DDR init; the table loop uses only T1-T5.
 
 //go:build linkcpuinit
 
@@ -79,148 +73,79 @@
 #define MSTATUS_LOW_MASK  0x7fff // MSTATUS[14:0]: interrupt-enable and FS bits
 #define MSTATUS_FS_INITIAL 13    // FS field low bit: 0b01 = Initial (FPU on)
 
+// Bring-up script, in order: 16-byte entries of (u64 address, u32 value or
+// mask, u32 kind). An INIT_WRITE entry stores the value, an INIT_WAIT entry
+// spins until a bit of the mask reads back set.
+#define INIT_WRITE 0
+#define INIT_WAIT  1
+
+#define INIT(n, addr, val, kind) \
+	DATA	initTable<>+(n*16)(SB)/8, $(addr); \
+	DATA	initTable<>+(n*16+8)(SB)/4, $(val); \
+	DATA	initTable<>+(n*16+12)(SB)/4, $(kind)
+
+// clear DDR_STATUS, then wait for the controller-ready bit
+INIT(0, DDR_BASE+DDR_STATUS, 0, INIT_WRITE)
+INIT(1, DDR_BASE+DDR_STATUS, 1<<DDR_STATUS_READY, INIT_WAIT)
+// DDR_CTRL is cleared again after DDR_MODE, before the timing registers
+INIT(2, DDR_BASE+DDR_MODE, 0x08009d03, INIT_WRITE)
+INIT(3, DDR_BASE+DDR_CTRL, 0, INIT_WRITE)
+INIT(4, DDR_BASE+DDR_TIMING0, 0x00041c70, INIT_WRITE)
+INIT(5, DDR_BASE+DDR_TIMING1, 0x00000018, INIT_WRITE)
+INIT(6, DDR_BASE+DDR_TIMING2, 0x80000054, INIT_WRITE)
+INIT(7, DDR_BASE+DDR_TIMING3, 0x1f070a07, INIT_WRITE)
+INIT(8, DDR_BASE+DDR_TIMING4, 0x11451212, INIT_WRITE)
+INIT(9, DDR_BASE+DDR_TIMING5, 0x00002030, INIT_WRITE)
+INIT(10, DDR_BASE+DDR_TIMING6, 0x00006f02, INIT_WRITE)
+INIT(11, DDR_BASE+DDR_TIMING7, 0x00009999, INIT_WRITE)
+INIT(12, DDR_BASE+DDR_TIMING8, 0x00000cb9, INIT_WRITE)
+INIT(13, DDR_BASE+DDR_TIMING9, 0x00000000, INIT_WRITE)
+INIT(14, DDR_BASE+DDR_TIMINGA, 0x90000004, INIT_WRITE)
+INIT(15, DDR_BASE+DDR_TIMINGB, 0x03030303, INIT_WRITE)
+INIT(16, DDR_BASE+DDR_TIMINGC, 0x03030303, INIT_WRITE)
+INIT(17, DDR_BASE+DDR_TIMINGD, 0x00040013, INIT_WRITE)
+INIT(18, DDR_BASE+DDR_REG0, 0x00000008, INIT_WRITE)
+INIT(19, DDR_BASE+DDR_REG1, 0x000000ff, INIT_WRITE)
+INIT(20, DDR_BASE+DDR_REG2, 0x00002222, INIT_WRITE)
+INIT(21, DDR_BASE+DDR_REG3, 0x00009999, INIT_WRITE)
+INIT(22, DDR_BASE+DDR_REG4, 0x00003e80, INIT_WRITE)
+INIT(23, DDR_BASE+DDR_REG5, 0x00061a80, INIT_WRITE)
+INIT(24, DDR_BASE+DDR_REG6, 0x00007777, INIT_WRITE)
+INIT(25, DDR_BASE+DDR_REG7, 0x00000005, INIT_WRITE)
+// trigger DDR initialization (written twice, as the previous code did), then
+// wait for the init-done bit
+INIT(26, DDR_BASE+DDR_CTRL, 1<<DDR_CTRL_INIT, INIT_WRITE)
+INIT(27, DDR_BASE+DDR_CTRL, 1<<DDR_CTRL_INIT, INIT_WRITE)
+INIT(28, DDR_BASE+DDR_CTRL, 1<<DDR_CTRL_DONE, INIT_WAIT)
+// QSPI0 clock divider
+INIT(29, QSPI0_BASE+QSPI0_SCKDIV, 0x00130009, INIT_WRITE)
+// terminator: address 0
+INIT(30, 0, 0, INIT_WRITE)
+GLOBL	initTable<>(SB), RODATA, $(31*16)
+
 TEXT cpuinit(SB),NOSPLIT|NOFRAME,$0
 	// disable I/D cache before DDR init
 	MOV	$(1<<MCACHE_CTL_IC_EN | 1<<MCACHE_CTL_DC_EN), T0
 	WORD	$0x7ca2b073	// csrrc x0, CSR_MCACHE_CTL, t0
 
-	// DDR controller initialization
-	MOV	$DDR_BASE, X14
-
-	// clear DDR_STATUS, then wait for the controller-ready bit
-	MOVW	X0, DDR_STATUS(X14)
-ddr_wait_ready:
-	MOVW	DDR_STATUS(X14), X15
-	AND	$(1<<DDR_STATUS_READY), X15, X15
-	BEQ	X15, X0, ddr_wait_ready
-
-	// DDR_MODE: 134258688 + (-765) = 0x08009d03
-	MOV	$134258688, X15
-	ADDW	$-765, X15, X15
-	MOVW	X15, DDR_MODE(X14)
-
-	// DDR_CTRL: 0  (clear before triggering init)
-	MOVW	X0, DDR_CTRL(X14)
-
-	// DDR_TIMING0: 270336 + (-912)
-	MOV	$270336, X15
-	ADDW	$-912, X15, X15
-	MOVW	X15, DDR_TIMING0(X14)
-
-	// DDR_TIMING1: 24
-	MOV	$24, X15
-	MOVW	X15, DDR_TIMING1(X14)
-
-	// DDR_TIMING2: -2147483648 + 84
-	MOV	$-2147483648, X15
-	ADDW	$84, X15, X15
-	MOVW	X15, DDR_TIMING2(X14)
-
-	// DDR_TIMING3: 520556544 + (-1529)
-	MOV	$520556544, X15
-	ADDW	$-1529, X15, X15
-	MOVW	X15, DDR_TIMING3(X14)
-
-	// DDR_TIMING4: 289738752 + 530
-	// Also init X12 = 8192 here (used for TIMING5 and REG2)
-	MOV	$289738752, X15
-	MOV	$8192, X12
-	ADDW	$530, X15, X15
-	MOVW	X15, DDR_TIMING4(X14)
-
-	// DDR_TIMING5: X12 + 48 = 8240  -> stored in X13
-	ADDW	$48, X12, X13
-	MOVW	X13, DDR_TIMING5(X14)
-
-	// DDR_TIMING6: 28672 + (-254)  -> reuse X13
-	// X15 is overwritten here with 28672; X15 is later used for DDR_REG6
-	MOV	$28672, X15
-	ADDW	$-254, X15, X13
-	MOVW	X13, DDR_TIMING6(X14)
-
-	// DDR_TIMING7: 40960 + (-1639) -> X13 (saved for DDR_REG3)
-	MOV	$40960, X13
-	ADDW	$-1639, X13, X13
-	MOVW	X13, DDR_TIMING7(X14)
-
-	// DDR_TIMING8: 4096 + (-839)
-	MOV	$4096, X11
-	ADDW	$-839, X11, X11
-	MOVW	X11, DDR_TIMING8(X14)
-
-	// DDR_TIMING9: 0
-	MOVW	X0, DDR_TIMING9(X14)
-
-	// DDR_TIMINGA: -1879048192 + 4
-	MOV	$-1879048192, X11
-	ADDW	$4, X11, X11
-	MOVW	X11, DDR_TIMINGA(X14)
-
-	// DDR_TIMINGB: 50528256 + 771
-	MOV	$50528256, X11
-	ADDW	$771, X11, X11
-	MOVW	X11, DDR_TIMINGB(X14)
-
-	// DDR_TIMINGC: same value as TIMINGB
-	MOVW	X11, DDR_TIMINGC(X14)
-
-	// DDR_TIMINGD: 262144 + 19
-	MOV	$262144, X11
-	ADDW	$19, X11, X11
-	MOVW	X11, DDR_TIMINGD(X14)
-
-	// DDR_REG0: 8
-	MOV	$8, X11
-	MOVW	X11, DDR_REG0(X14)
-
-	// DDR_REG1: 255
-	MOV	$255, X11
-	MOVW	X11, DDR_REG1(X14)
-
-	// DDR_REG2: X12 + 546 = 8192 + 546 = 8738
-	ADDW	$546, X12, X12
-	MOVW	X12, DDR_REG2(X14)
-
-	// DDR_REG3: X13 (= DDR_TIMING7 value = 39321)
-	MOVW	X13, DDR_REG3(X14)
-
-	// DDR_REG4: 16384 + (-384)
-	MOV	$16384, X13
-	ADDW	$-384, X13, X13
-	MOVW	X13, DDR_REG4(X14)
-
-	// DDR_REG5: 401408 + (-1408)
-	MOV	$401408, X13
-	ADDW	$-1408, X13, X13
-	MOVW	X13, DDR_REG5(X14)
-
-	// DDR_REG6: X15 (= 28672) + 1911 = 30583
-	// X15 was set to 28672 at DDR_TIMING6 and not modified since
-	ADDW	$1911, X15, X15
-	MOVW	X15, DDR_REG6(X14)
-
-	// DDR_REG7: 5
-	MOV	$5, X15
-	MOVW	X15, DDR_REG7(X14)
-
-	// DDR_CTRL: 1 -> trigger DDR initialization
-	MOV	$(1<<DDR_CTRL_INIT), X15
-	MOVW	X15, DDR_CTRL(X14)
-
-	// trigger DDR init, then wait for the init-done bit
-	MOV	$(1<<DDR_CTRL_INIT), X15
-	MOVW	X15, DDR_CTRL(X14)
-	MOV	$DDR_BASE, X14
-ddr_wait_init:
-	MOVW	DDR_CTRL(X14), X15
-	AND	$(1<<DDR_CTRL_DONE), X15, X15
-	BEQ	X15, X0, ddr_wait_init
-
-	// configure the QSPI0 clock divider (SCKDIV = 0x130009)
-	MOV	$1245184, X15
-	MOV	$QSPI0_BASE, X14
-	ADDW	$9, X15, X15
-	MOVW	X15, QSPI0_SCKDIV(X14)
+	// DDR and QSPI0 bring-up: replay the table at initTable
+	MOV	$initTable<>(SB), T1
+next:
+	MOV	0(T1), T2	// register address, 0 ends the table
+	BEQ	T2, X0, done
+	MOVW	8(T1), T3	// value to store, or mask to wait for
+	MOVW	12(T1), T4	// INIT_WRITE or INIT_WAIT
+	BNE	T4, X0, wait
+	MOVW	T3, 0(T2)
+	JMP	step
+wait:
+	MOVW	0(T2), T5
+	AND	T3, T5, T5
+	BEQ	T5, X0, wait	// spin until a masked bit is set
+step:
+	ADD	$16, T1
+	JMP	next
+done:
 
 	// enable I/D cache
 	MOV	$(1<<MCACHE_CTL_IC_EN | 1<<MCACHE_CTL_DC_EN), T0
