@@ -10,17 +10,24 @@ package ast2500
 
 import (
 	"errors"
+	"sync"
 	"time"
 )
 
-// scuUnlock enables write access to SCU registers.
+// scuMu serializes SCU write sections: the protection key is global, so one
+// section relocking it would leave another's remaining writes ignored.
+var scuMu sync.Mutex
+
+// scuUnlock enables write access to SCU registers until the matching scuLock.
 func scuUnlock() {
+	scuMu.Lock()
 	SCU.WritePROTECTIONKEY(0x1688A8A8)
 }
 
 // scuLock re-enables SCU write protection.
 func scuLock() {
 	SCU.WritePROTECTIONKEY(0x1)
+	scuMu.Unlock()
 }
 
 // EnableUART5Clock ensures the UART5 clock is running.
