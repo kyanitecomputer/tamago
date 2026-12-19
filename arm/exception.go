@@ -175,9 +175,7 @@ func DefaultExceptionHandler() {
 //
 //go:noinline
 func exceptionPanic() {
-	print("exception: vector ", offset, " mode ", excMode, "\n")
-	exception.Print(eip)
-	panic(ExceptionError{offset})
+	panic(ExceptionError{Vector: offset, PC: eip})
 }
 
 // ExceptionError is the value of the panic raised by
@@ -187,6 +185,8 @@ func exceptionPanic() {
 type ExceptionError struct {
 	// Vector is the exception vector offset, see [VectorName].
 	Vector int
+	// PC is the address of the faulting instruction.
+	PC uintptr
 }
 
 func (e ExceptionError) Error() string {
