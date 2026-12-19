@@ -177,8 +177,24 @@ func DefaultExceptionHandler() {
 func exceptionPanic() {
 	print("exception: vector ", offset, " mode ", excMode, "\n")
 	exception.Print(eip)
-	panic("unhandled exception: " + VectorName(offset))
+	panic(ExceptionError{offset})
 }
+
+// ExceptionError is the value of the panic raised by
+// [DefaultExceptionHandler]. Like the panic of a faulting memory access on
+// other platforms it is a [runtime.Error], so that code which tells
+// run-time faults from other panics sees no difference.
+type ExceptionError struct {
+	// Vector is the exception vector offset, see [VectorName].
+	Vector int
+}
+
+func (e ExceptionError) Error() string {
+	return "unhandled exception: " + VectorName(e.Vector)
+}
+
+// RuntimeError implements [runtime.Error].
+func (ExceptionError) RuntimeError() {}
 
 // SystemExceptionHandler allows to override the default exception handler
 // executed at any exception by the table returned by SystemVectorTable(),
