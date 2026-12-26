@@ -12,22 +12,65 @@ import (
 	_ "unsafe"
 
 	"github.com/usbarmory/tamago/internal/rng"
+	"github.com/usbarmory/tamago/soc/aspeed/trng"
 )
 
-// rngLCG holds state for the Lehmer LCG software fallback.
-var rngLCG uint32 = 0xDEADBEEF
+// TRNG is the random number generator of the IO die SCU, not to be confused with
+// the separate controller at [TRNG_BASE].
+var TRNG = &trng.TRNG{Base: SCUIO_BASE + 0x0f0}
+
+var (
+	rngSource = &rng.Conditioner{Sample: sampleRNG}
+	rngReady  bool
+)
+
+// RNGError returns the failure of the health tests of the random number
+// generator, nil if they passed. Before they first run, in [Init], the runtime
+// only gets unchecked samples to seed its hash functions.
+func RNGError() error {
+	return rngSource.Err()
+}
+
+// SampleRNG returns an unchecked sample of the random number generator, for
+// its analysis.
+func SampleRNG() uint32 {
+	return sampleRNG()
+}
 
 //go:linkname initRNG runtime/goos.InitRNG
 func initRNG() {
+	// the runtime calls InitRNG before each use
+	if rng.GetRandomDataFn != nil {
+		return
+	}
+
+	TRNG.Init()
+
 	rng.GetRandomDataFn = getRandomData
 }
 
+// startRNG runs the startup health tests, from which on [getRandomData] only
+// returns conditioned data, or panics if the tests failed.
+func startRNG() {
+	rngSource.Init()
+	rngReady = true
+}
+
+// getRandomData implements runtime/goos.GetRandomData, and with it
+// crypto/rand. When a health test of the generator fails, either at startup or
+// while running, it panics rather than return weak random data.
 func getRandomData(b []byte) {
-	read := 0
-	for read < len(b) {
-		// Use software LCG fallback. On real hardware the TRNG at
-		// TRNG_BASE would provide entropy, but QEMU does not emulate it.
-		rngLCG = rngLCG*1664525 + 1013904223
-		read = rng.Fill(b, read, rngLCG)
+	if !rngReady {
+		for read := 0; read < len(b); {
+			read = rng.Fill(b, read, sampleRNG())
+		}
+
+		return
 	}
+
+	rngSource.GetRandomData(b)
+}
+
+func sampleRNG() uint32 {
+	return TRNG.Sample()
 }

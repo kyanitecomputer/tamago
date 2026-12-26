@@ -82,4 +82,5 @@ func Init() {
 	ARM.EnableInterrupts()
 
 	EnableUART12Clock()
+	startRNG()
 }
