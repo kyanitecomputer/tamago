@@ -58,4 +58,5 @@ func Init() {
 
 	EnableUART5Clock()
 	initTimers()
+	startRNG()
 }
