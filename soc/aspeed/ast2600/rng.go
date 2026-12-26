@@ -12,51 +12,68 @@ import (
 	_ "unsafe"
 
 	"github.com/usbarmory/tamago/internal/rng"
+	"github.com/usbarmory/tamago/soc/aspeed/trng"
 )
 
-// ScuRng2CtrlDataValid is the bit position of the data-valid flag in RNG2_CTRL.
-// When bit 31 of SCU530 is set, SCU534 holds a valid random word.
-const ScuRng2CtrlDataValid = 31
+// TRNG is the random number generator with a data valid flag (RNG 2).
+var TRNG = &trng.TRNG{Base: SCU_BASE + 0x530}
 
-// rngPollMax is the maximum number of polling iterations before falling back to
-// software PRNG. On real AST2600 hardware the RNG2 produces data within a few
-// cycles. On QEMU or uninitialized systems the bit may never be set.
-const rngPollMax = 16
+var (
+	rngSource = &rng.Conditioner{Sample: sampleRNG}
+	rngReady  bool
+)
 
-// rngLCG holds state for the Lehmer LCG software fallback.
-// Seeded with a non-zero constant; real hardware seeds it from RNG2.
-var rngLCG uint32 = 0xDEADBEEF
+// RNGError returns the failure of the health tests of the random number
+// generator, nil if they passed. Before they first run, in [Init], the runtime
+// only gets unchecked samples to seed its hash functions.
+func RNGError() error {
+	return rngSource.Err()
+}
+
+// SampleRNG returns an unchecked sample of the random number generator, for
+// its analysis.
+func SampleRNG() uint32 {
+	return sampleRNG()
+}
 
 //go:linkname initRNG runtime/goos.InitRNG
 func initRNG() {
+	// the runtime calls InitRNG before each use
+	if rng.GetRandomDataFn != nil {
+		return
+	}
+
 	EnableHACEClock()
-	// Enable RNG2 (bit0=0 means enabled).
-	SCU.WriteRNG2CTRL(0)
+
+	scuUnlock()
+	TRNG.Init()
+	scuLock()
+
 	rng.GetRandomDataFn = getRandomData
 }
 
+// startRNG runs the startup health tests, from which on [getRandomData] only
+// returns conditioned data, or panics if the tests failed.
+func startRNG() {
+	rngSource.Init()
+	rngReady = true
+}
+
+// getRandomData implements runtime/goos.GetRandomData, and with it
+// crypto/rand. When a health test of the generator fails, either at startup or
+// while running, it panics rather than return weak random data.
 func getRandomData(b []byte) {
-	read := 0
-	for read < len(b) {
-		// Poll RNG2 data-valid flag with a bounded spin.
-		// Falls back to a software LCG if the hardware doesn't respond
-		// (e.g. under QEMU where the RNG peripheral is not emulated).
-		var word uint32
-		poll := 0
-		for SCU.ReadRNG2CTRL()>>ScuRng2CtrlDataValid == 0 {
-			poll++
-			if poll >= rngPollMax {
-				// Hardware RNG unavailable — advance the software LCG.
-				rngLCG = rngLCG*1664525 + 1013904223
-				word = rngLCG
-				goto fill
-			}
+	if !rngReady {
+		for read := 0; read < len(b); {
+			read = rng.Fill(b, read, sampleRNG())
 		}
-		// Reading RNG2_DATA clears the data-valid flag.
-		word = SCU.ReadRNG2DATA()
-		// Seed the LCG with hardware entropy for future fallback calls.
-		rngLCG ^= word
-	fill:
-		read = rng.Fill(b, read, word)
+
+		return
 	}
+
+	rngSource.GetRandomData(b)
+}
+
+func sampleRNG() uint32 {
+	return TRNG.Sample()
 }
