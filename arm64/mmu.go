@@ -47,16 +47,21 @@ const (
 	TTE_INNER_SH      uint64 = (0b11 << TTE_SH)
 	TTE_EXECUTE_NEVER uint64 = (0b11 << TTE_XN)
 
-	deviceRegion uint64 = 0b00000000
-	memoryRegion uint64 = 0b11111111
+	deviceRegion   uint64 = 0b00000000
+	memoryRegion   uint64 = 0b11111111
+	uncachedRegion uint64 = 0b01000100
 
-	deviceAttributeIndex = 0
-	memoryAttributeIndex = 1
+	deviceAttributeIndex   = 0
+	memoryAttributeIndex   = 1
+	uncachedAttributeIndex = 2
 
 	// Device-nGnRnE
 	DeviceAttributes = 1<<TTE_AF | TTE_OUTER_SH | TTE_AP_00<<TTE_AP | deviceAttributeIndex<<TTE_ATTR
 	// Normal, Inner/Outer WB/WA/RA
 	MemoryAttributes = 1<<TTE_AF | TTE_INNER_SH | TTE_AP_00<<TTE_AP | memoryAttributeIndex<<TTE_ATTR
+	// Normal, Inner/Outer Non-cacheable, for memory shared with DMA engines.
+	// Unlike device memory it allows unaligned access.
+	UncachedAttributes = 1<<TTE_AF | TTE_OUTER_SH | TTE_AP_00<<TTE_AP | uncachedAttributeIndex<<TTE_ATTR
 )
 
 // MMU access permissions
@@ -349,8 +354,10 @@ func (m *mmu) Init() {
 	// set memory region attributes
 	//   * attr0: device
 	//   * attr1: memory
+	//   * attr2: uncached memory
 	write_mair_el1(
-		memoryRegion<<(8*memoryAttributeIndex) |
+		uncachedRegion<<(8*uncachedAttributeIndex) |
+			memoryRegion<<(8*memoryAttributeIndex) |
 			deviceRegion<<(8*deviceAttributeIndex))
 
 	// set translation control register
