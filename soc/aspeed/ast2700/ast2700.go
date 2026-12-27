@@ -23,9 +23,22 @@
 package ast2700
 
 import (
+	"time"
+
 	"github.com/usbarmory/tamago/arm64"
 	"github.com/usbarmory/tamago/arm64/gic"
 	"github.com/usbarmory/tamago/soc/aspeed/uart"
+	"github.com/usbarmory/tamago/soc/aspeed/wdt"
+)
+
+// Watchdog timer register blocks (AST2700 datasheet, chapter 62).
+const (
+	WDT0_BASE = 0x14c37000
+	wdtStride = 0x80
+
+	// wdtWriteDelay is the pause after a register write, as in the vendor's
+	// Linux driver.
+	wdtWriteDelay = 5 * time.Microsecond
 )
 
 // SiliconRevision holds the hardware revision read from SCUIO 0x000 bits[23:16].
@@ -40,6 +53,14 @@ var GIC = &gic.GIC{
 	GICD: GIC_DIST_BASE,
 	GICR: GIC_REDIST_BASE,
 }
+
+// Watchdog timers, the SoC has eight of them.
+var (
+	WDT0 = &wdt.WDT{Base: WDT0_BASE, WriteDelay: wdtWriteDelay}
+	WDT1 = &wdt.WDT{Base: WDT0_BASE + wdtStride, WriteDelay: wdtWriteDelay}
+	WDT2 = &wdt.WDT{Base: WDT0_BASE + 2*wdtStride, WriteDelay: wdtWriteDelay}
+	WDT3 = &wdt.WDT{Base: WDT0_BASE + 3*wdtStride, WriteDelay: wdtWriteDelay}
+)
 
 // UART12 is the primary console UART (16550-compatible, 115200-8N1).
 var UART12 = &uart.UART{
