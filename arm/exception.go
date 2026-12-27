@@ -258,6 +258,11 @@ func (cpu *CPU) SetVectorTable(t VectorTable) {
 	reg.Write(vecTable+DATA_ABORT, vector(t.DataAbort))
 	reg.Write(vecTable+IRQ, vector(t.IRQ))
 	reg.Write(vecTable+FIQ, vector(t.FIQ))
+
+	if cpu.armv5 {
+		// the vectors are read through another address, see InitMMU
+		cpu.FlushDataCache()
+	}
 }
 
 //go:nosplit
@@ -280,8 +285,8 @@ func (cpu *CPU) initVectorTable() {
 	cpu.SetVectorTable(SystemVectorTable())
 
 	// Do not set VBAR on cores with fixed exception vectors (e.g. ARMv5)
-	// which have no VBAR/MVBAR registers.
-	if cpu.vbar != 0 {
+	// which have no VBAR/MVBAR registers, see [CPU.InitMMU].
+	if cpu.vbar != 0 && !cpu.armv5 {
 		set_vbar(cpu.vbar)
 
 		if cpu.Secure() {

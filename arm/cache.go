@@ -21,6 +21,10 @@ func cache_disable()
 func cache_flush_data()
 func cache_flush_instruction()
 
+// defined in cache_v5.s
+func cache_enable_v5()
+func cache_flush_data_v5()
+
 // defined in cache_v6.s
 func cache_invalidate_v6()
 func cache_enable_v6()
@@ -37,23 +41,25 @@ func (cpu *CPU) EnableSMP() {
 	write_actlr(aux)
 }
 
-// EnableCache activates the ARM instruction and data caches, on ARMv6 cores
-// the caches are invalidated first as their state is unknown at reset, the
-// MMU must be enabled for the data cache to be used.
+// EnableCache activates the ARM instruction and data caches, on ARMv5 and
+// ARMv6 cores the caches are invalidated first as their state is unknown at
+// reset, the MMU must be enabled for the data cache to be used.
 func (cpu *CPU) EnableCache() {
-	if cpu.armv6 {
+	switch {
+	case cpu.armv5:
+		cache_enable_v5()
+	case cpu.armv6:
 		cache_invalidate_v6()
 		cache_enable_v6()
-		return
+	default:
+		cache_enable()
 	}
-
-	cache_enable()
 }
 
 // DisableCache disables the ARM instruction and data caches.
 func (cpu *CPU) DisableCache() {
-	if cpu.armv6 {
-		cache_flush_data_v6()
+	if cpu.armv5 || cpu.armv6 {
+		cpu.FlushDataCache()
 	}
 
 	cache_disable()
@@ -61,12 +67,14 @@ func (cpu *CPU) DisableCache() {
 
 // FlushDataCache flushes the ARM data cache.
 func (cpu *CPU) FlushDataCache() {
-	if cpu.armv6 {
+	switch {
+	case cpu.armv5:
+		cache_flush_data_v5()
+	case cpu.armv6:
 		cache_flush_data_v6()
-		return
+	default:
+		cache_flush_data()
 	}
-
-	cache_flush_data()
 }
 
 // FlushInstructionCache flushes the ARM instruction cache.
@@ -81,5 +89,10 @@ func (cpu *CPU) FlushInstructionCache() {
 
 // FlushTLBs flushes the ARM Translation Lookaside Buffers.
 func (cpu *CPU) FlushTLBs() {
+	if cpu.armv5 {
+		flush_tlb_v5()
+		return
+	}
+
 	flush_tlb()
 }

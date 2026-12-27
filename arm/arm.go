@@ -45,6 +45,9 @@ type CPU struct {
 	// Timer offset in nanoseconds
 	TimerOffset int64
 
+	// ARMv5 core (e.g. ARM926EJ-S) with fixed exception vectors, no CP15
+	// feature ID registers and no execute-never memory
+	armv5 bool
 	// ARMv6 core (e.g. ARM1176JZ-S) with no cache level ID registers
 	armv6 bool
 
