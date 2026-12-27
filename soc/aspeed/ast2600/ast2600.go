@@ -26,6 +26,13 @@ import (
 	"github.com/usbarmory/tamago/arm"
 	"github.com/usbarmory/tamago/arm/gic"
 	"github.com/usbarmory/tamago/soc/aspeed/uart"
+	"github.com/usbarmory/tamago/soc/aspeed/wdt"
+)
+
+// Watchdog timer register blocks (AST2600 datasheet, chapter 46).
+const (
+	WDT1_BASE = 0x1e785000
+	wdtStride = 0x40
 )
 
 // SiliconRevision holds the hardware revision read from SCU004 bits[23:16].
@@ -43,6 +50,14 @@ var GIC = &gic.GIC{
 
 // SCU is the System Control Unit peripheral accessor (chiptool-generated type).
 var SCU = &Scu{Base: uintptr(SCU_BASE)}
+
+// Watchdog timers.
+var (
+	WDT1 = &wdt.WDT{Base: WDT1_BASE}
+	WDT2 = &wdt.WDT{Base: WDT1_BASE + wdtStride}
+	WDT3 = &wdt.WDT{Base: WDT1_BASE + 2*wdtStride}
+	WDT4 = &wdt.WDT{Base: WDT1_BASE + 3*wdtStride}
+)
 
 // UART5 is the primary console UART (16550-compatible, 115200-8N1).
 var UART5 = &uart.UART{
