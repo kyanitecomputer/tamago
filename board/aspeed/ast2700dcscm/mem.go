@@ -12,7 +12,8 @@ package ast2700dcscm
 
 import _ "unsafe"
 
-// The DCSCM DDR4 board has 1 GB of physical DRAM.
+// The DCSCM DDR4 board has 1 GB of physical DRAM. The last two MiB of it are not
+// given to the runtime, see [DMA] and [Retained].
 //
 //go:linkname ramSize runtime/goos.RamSize
-var ramSize uint64 = 0x40000000
+var ramSize uint64 = 0x40000000 - DMASize - RetainedSize
