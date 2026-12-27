@@ -55,6 +55,7 @@ func (cpu *CPU) initFeatures() {
 	// Do not set read features on cores with fixed exception vectors (e.g.
 	// ARMv5) which have no CP15 feature ID registers.
 	if (read_midr()>>16)&0xf <= MIDR_ARCH_ARMV5TEJ {
+		cpu.armv5 = true
 		return
 	}
 

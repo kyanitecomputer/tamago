@@ -22,6 +22,12 @@ const (
 	l2pageTableSize   = 256
 
 	// another L2 table is appended at 0xc400
+
+	// L2 table of the last section, with the exception vectors of ARMv5
+	// cores
+	vectorTableOffset = 0xc800
+	vectorSection     = 0xfff00000
+	vectorPage        = 0xffff0000
 )
 
 // Memory region attributes
@@ -52,9 +58,26 @@ const (
 	TTE_AP_011 uint32 = 0b11
 )
 
+// tteARMv5 is set in all level 1 descriptors of ARMv5 cores, which have no
+// execute-never bit in its place.
+const tteARMv5 = TTE_EXECUTE_NEVER
+
 // defined in mmu.s
 func flush_tlb()
 func set_ttbr0(addr uint32)
+
+// defined in mmu_v5.s
+func flush_tlb_v5()
+func set_ttbr0_v5(addr uint32)
+
+// writeL1 sets a level 1 descriptor.
+func (cpu *CPU) writeL1(page uint32, val uint32) {
+	if cpu.armv5 {
+		val |= tteARMv5
+	}
+
+	reg.Write(page, val)
+}
 
 // First level address translation
 // 9.4, ARM® Cortex™ -A Series Programmer’s Guide
@@ -78,13 +101,13 @@ func (cpu *CPU) initL1Table(entry int, ttbr uint32, section uint32) {
 			// precisely at textStart, the table is filled before
 			// it is linked in case the MMU is already enabled
 			cpu.initL2Table(0, base, addr)
-			reg.Write(page, base|TTE_PAGE_TABLE)
+			cpu.writeL1(page, base|TTE_PAGE_TABLE)
 		case addr >= ramStart && addr < textEnd:
-			reg.Write(page, addr|MemoryRegion)
+			cpu.writeL1(page, addr|MemoryRegion)
 		case addr >= ramStart && addr < ramEnd:
-			reg.Write(page, addr|MemoryRegion|TTE_EXECUTE_NEVER)
+			cpu.writeL1(page, addr|MemoryRegion|TTE_EXECUTE_NEVER)
 		default:
-			reg.Write(page, addr|DeviceRegion|TTE_EXECUTE_NEVER)
+			cpu.writeL1(page, addr|DeviceRegion|TTE_EXECUTE_NEVER)
 		}
 	}
 }
@@ -99,6 +122,12 @@ func (cpu *CPU) initL2Table(entry int, base uint32, section uint32) {
 
 	memoryRegion := TTE_AP_001<<4 | TTE_CACHEABLE | TTE_BUFFERABLE | TTE_SECTION
 	deviceRegion := TTE_AP_001<<4 | TTE_SECTION
+
+	if cpu.armv5 {
+		// each quarter of the page has its own access permissions
+		memoryRegion |= TTE_AP_001<<6 | TTE_AP_001<<8 | TTE_AP_001<<10
+		deviceRegion |= TTE_AP_001<<6 | TTE_AP_001<<8 | TTE_AP_001<<10
+	}
 
 	for i := uint32(entry); i < l2pageTableSize; i++ {
 		page := base + 4*i
@@ -124,6 +153,11 @@ func (cpu *CPU) initL2Table(entry int, base uint32, section uint32) {
 //
 // All available memory is marked as non-executable except for the range
 // returned by runtime.TextRegion().
+//
+// ARMv5 cores (e.g. ARM926EJ-S) cannot mark memory as non-executable. Their
+// exception vectors are either at 0x00000000 or 0xffff0000: the latter is
+// used, mapped to the vector table, exceptions are only handled from then on
+// unless the vector table is at 0x00000000.
 func (cpu *CPU) InitMMU() {
 	l1pageTableStart := cpu.vbar + l1pageTableOffset
 	l2pageTableStart := cpu.vbar + l2pageTableOffset
@@ -131,7 +165,7 @@ func (cpu *CPU) InitMMU() {
 	// Map the first L1 entry to an L2 table to trap null pointers within
 	// the smallest possible section (4KB starting from 0x00000000).
 	firstSection := l2pageTableStart | TTE_PAGE_TABLE
-	reg.Write(l1pageTableStart, firstSection)
+	cpu.writeL1(l1pageTableStart, firstSection)
 
 	// set first L2 entry as invalid
 	reg.Write(l2pageTableStart, 0)
@@ -140,7 +174,25 @@ func (cpu *CPU) InitMMU() {
 	cpu.initL1Table(1, l1pageTableStart, 0)
 	cpu.initL2Table(1, l2pageTableStart, 0)
 
+	if cpu.armv5 {
+		cpu.initVectorPage()
+		set_ttbr0_v5(l1pageTableStart)
+		return
+	}
+
 	set_ttbr0(l1pageTableStart)
+}
+
+// initVectorPage maps the vector table at the high exception vectors.
+func (cpu *CPU) initVectorPage() {
+	base := cpu.vbar + vectorTableOffset
+	cpu.initL2Table(0, base, vectorSection)
+
+	page := base + 4*((vectorPage-vectorSection)>>12)
+	attr := reg.Read(page) & 0xfff
+	reg.Write(page, cpu.vbar|attr)
+
+	cpu.writeL1(cpu.vbar+l1pageTableOffset+4*(vectorSection>>20), base|TTE_PAGE_TABLE)
 }
 
 // ConfigureMMU (re)configures the first-level translation tables for the
@@ -170,7 +222,7 @@ func (cpu *CPU) ConfigureMMU(start, end, alias, flags uint32) {
 			pa = i << 20
 		}
 
-		reg.Write(page, pa|flags)
+		cpu.writeL1(page, pa|flags)
 	}
 
 	cpu.FlushDataCache()
@@ -190,6 +242,7 @@ func (cpu *CPU) updateMMU(start uint32, end uint32, pos int, mask int, val uint3
 
 		page := l1pageTableStart + 4*i
 		reg.SetN(page, pos, mask, val)
+		cpu.writeL1(page, reg.Read(page))
 	}
 
 	cpu.FlushDataCache()
