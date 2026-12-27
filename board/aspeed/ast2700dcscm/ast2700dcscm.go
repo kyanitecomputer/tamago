@@ -36,5 +36,6 @@ var (
 //go:linkname Init runtime/goos.Hwinit1
 func Init() {
 	ast2700.Init()
+	mapUncached()
 	ast2700.UART12.Init()
 }
