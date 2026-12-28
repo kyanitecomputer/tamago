@@ -9,19 +9,20 @@
 package ast2600
 
 import (
+	"runtime/goos"
 	_ "unsafe"
 
 	"github.com/usbarmory/tamago/arm"
 	"github.com/usbarmory/tamago/bits"
 )
 
-// ScuRevIdHwRevPos is the bit position of the hardware revision field in SCU004.
+// ScuRevIdHwRevPos is the bit position of the hardware revision field in SCU014.
 const ScuRevIdHwRevPos = 16
 
-// init runs once at package import. Reads the silicon revision from SCU004
+// init runs once at package import. Reads the silicon revision from SCU014
 // bits[23:16] and stores it in SiliconRevision.
 func init() {
-	rev := SCU.ReadREVID()
+	rev := SCU.ReadREVID2()
 	SiliconRevision = bits.GetN(&rev, ScuRevIdHwRevPos, 0xFF)
 }
 
@@ -49,14 +50,17 @@ func Init() {
 	}
 
 	ARM.Init()
+	goos.Idle = idle
+
 	ARM.EnableSMP()
 	ARM.InitMMU()
 	ARM.EnableCache()
 
+	// interrupts stay masked, see the package documentation
 	GIC.Init()
-	ARM.EnableInterrupts(false)
 
 	EnableUART5Clock()
 	initTimers()
+	initAlarm()
 	startRNG()
 }

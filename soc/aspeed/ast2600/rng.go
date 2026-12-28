@@ -43,6 +43,7 @@ func initRNG() {
 		return
 	}
 
+	initTimers()
 	EnableHACEClock()
 
 	scuUnlock()
