@@ -22,8 +22,9 @@ const RetainedSize = 1 << 20
 //
 // The region is the last MiB of the DRAM that the loader leaves usable, above
 // [DMA]. A watchdog reset with wdt.ResetSoC leaves the SDRAM controller
-// running, so the contents stay as long as the loader does not write them, which the application has to check: a loader that trains
-// DRAM or initialises its ECC on every boot overwrites them.
+// running, so the contents stay as long as the loader does not write them,
+// which the application has to check: a loader that trains DRAM or initialises
+// its ECC on every boot overwrites them.
 //
 // It lies beyond the memory range of the runtime and is therefore mapped by
 // arm.CPU.InitMMU as strongly ordered memory: stores reach the DRAM at once,
