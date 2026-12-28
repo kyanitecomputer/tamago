@@ -106,3 +106,11 @@ TEXT ·cache_flush_instruction(SB),$0
 	MOVW	$0, R0
 	MCR	15, 0, R0, C7, C5, 0
 	RET
+
+// func data_sync_barrier()
+TEXT ·data_sync_barrier(SB),$0
+	// the CP15 operation exists on all cores, ARMv5 ones drain their write
+	// buffer
+	MOVW	$0, R0
+	MCR	15, 0, R0, C7, C10, 4
+	RET

@@ -43,6 +43,7 @@ const (
 	GICD_ISENABLER = 0x100
 	GICD_ICENABLER = 0x180
 	GICD_ICPENDR   = 0x280
+	GICD_ITARGETSR = 0x800
 
 	// CPU interface register map
 	// (p76, Table 4-2, ARM Generic Interrupt Controller Architecture Specification).
@@ -155,6 +156,14 @@ func (hw *GIC) EnableInterrupt(id int) {
 // CPU.
 func (hw *GIC) DisableInterrupt(id int) {
 	hw.irq(id, false)
+}
+
+// SetInterruptTarget selects the CPU interfaces, one per bit, that receive a
+// shared peripheral interrupt. On an implementation for several cores none does
+// out of reset, on one for a single core the setting is ignored.
+func (hw *GIC) SetInterruptTarget(id int, cpus uint8) {
+	addr := hw.gicd + GICD_ITARGETSR + 4*uint32(id/4)
+	reg.SetN(addr, id%4*8, 0xff, uint32(cpus))
 }
 
 // GetInterrupt obtains and acknowledges a signaled interrupt.

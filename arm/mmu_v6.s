@@ -27,12 +27,23 @@
 //
 // It must run without stack, in System mode with interrupts masked.
 TEXT ·earlyMMU(SB),NOSPLIT|NOFRAME,$0
-	// ARMv7 cores have a global monitor, they only need CPU.InitMMU
+	// ARMv7 cores usually have a global monitor and only need CPU.InitMMU
 	MRC	15, 0, R0, C0, C0, 1		// Cache Type Register
 	MOVW	R0>>29, R0
 	CMP	$4, R0
-	B.EQ	done
+	B.NE	enable
+	RET
+enable:
+	B	·enableEarlyMMU(SB)
 
+// func enableEarlyMMU()
+//
+// The part of earlyMMU after the check of the core, for boards with an ARMv7
+// core and no global monitor for their RAM: the exclusive accesses to
+// non-shareable memory only need the monitor of the core.
+//
+// It must run without stack, in System mode with interrupts masked.
+TEXT ·enableEarlyMMU(SB),NOSPLIT|NOFRAME,$0
 	// leave a loader MMU configuration alone
 	MRC	15, 0, R0, C1, C0, 0
 	TST	$1, R0
