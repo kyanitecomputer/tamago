@@ -20,6 +20,7 @@ func cache_enable()
 func cache_disable()
 func cache_flush_data()
 func cache_flush_instruction()
+func data_sync_barrier()
 
 // defined in cache_v5.s
 func cache_enable_v5()
@@ -95,4 +96,11 @@ func (cpu *CPU) FlushTLBs() {
 	}
 
 	flush_tlb()
+}
+
+// DataSyncBarrier waits until all memory accesses before it are complete, which
+// keeps those to memory shared with a DMA engine ahead of the register write
+// that starts the engine.
+func (cpu *CPU) DataSyncBarrier() {
+	data_sync_barrier()
 }
