@@ -17,17 +17,6 @@
 //	    -ldflags "-T 0x80010000 -R 0x1000" \
 //	    ./cmd/myapp
 //
-// To enable interrupt-driven scheduler ticks the application should call
-// arm.ServiceInterrupts with an ISR once after Init returns, for example:
-//
-//	arm.ServiceInterrupts(func() {
-//	    id := ast2600evb.GIC.GetInterrupt()
-//	    if id == ast2600.TIMER2_IRQ {
-//	        ast2600.AckTimerIRQ()
-//	    }
-//	    ast2600evb.GIC.EndInterrupt(id) // no-op, EOI is in GetInterrupt
-//	})
-//
 // This package is only meant to be used with `GOOS=tamago GOARCH=arm` as
 // supported by the TamaGo framework for bare metal Go, see
 // https://github.com/usbarmory/tamago.
@@ -53,5 +42,4 @@ var (
 func Init() {
 	ast2600.Init()
 	ast2600.UART5.Init()
-	ast2600.GIC.EnableInterrupt(ast2600.TIMER2_IRQ)
 }

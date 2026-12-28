@@ -13,6 +13,22 @@
 // adopting the following reference specifications:
 //   - AST2600 A3 Datasheet v1.6 (Jul 2024)
 //
+// A loader initializes SDRAM, which starts at goos.RamStart = 0x80000000, parks
+// the second core and enters the image there; the linker text base is
+// 0x80010000.
+//
+// The runtime idles the CPU until its next timer deadline: Timer 2 is armed as
+// one-shot alarm and the CPU waits for an interrupt. Interrupts are otherwise
+// serviced by the application, through the GIC and ARM instances:
+//
+//	GIC.SetInterruptTarget(irq, 1)
+//	GIC.EnableInterrupt(irq)
+//	go ARM.ServiceInterrupts(func() { handle(GIC.GetInterrupt()) })
+//
+// crypto/rand is fed by the SCU random number generator, hashed and checked by
+// health tests. Init runs the startup tests, if they fail crypto/rand panics
+// instead of returning weak data and RNGError tells why.
+//
 // Build with:
 //
 //	GOOS=tamago GOARCH=arm GOARM=7,softfloat
@@ -35,7 +51,7 @@ const (
 	wdtStride = 0x40
 )
 
-// SiliconRevision holds the hardware revision read from SCU004 bits[23:16].
+// SiliconRevision holds the hardware revision read from SCU014 bits[23:16].
 // Populated during init(). Values: 0x00=A0, 0x01=A1, 0x02=A2, 0x03=A3.
 var SiliconRevision uint32
 

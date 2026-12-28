@@ -9,70 +9,132 @@
 package ast2600
 
 import (
+	"math"
 	_ "unsafe"
 )
 
-// FTTMR010 TMC30 control register bit positions (4 bits per timer).
 const (
-	tmcT1En     = 1 << 0 // Timer 1 enable
-	tmcT1_1MHz  = 1 << 1 // Timer 1 use 1 MHz clock
-	tmcT1OvfIRQ = 1 << 2 // Timer 1 overflow interrupt enable
-	tmcT2En     = 1 << 4 // Timer 2 enable
-	tmcT2_1MHz  = 1 << 5 // Timer 2 use 1 MHz clock
-	tmcT2OvfIRQ = 1 << 6 // Timer 2 overflow interrupt enable
+	// Timer control register, the control of Timer 2 is the one of Timer 1
+	// shifted by 4 bits. Writes to it only set bits, those to its clear
+	// register only clear them.
+	tmcT1En     = 1 << 0
+	tmcT1_1MHz  = 1 << 1
+	tmcT2En     = 1 << 4
+	tmcT2_1MHz  = 1 << 5
+	tmcT2OvfIRQ = 1 << 6
+
+	tmcT1Mask = 0xf << 0
+	tmcT2Mask = 0xf << 4
+
+	// interrupt status register
+	tmcT2IRQ = 1 << 1
 )
 
-// T2IRQBit is the interrupt status bit for Timer 2 in TMC34 (bit 1).
-const T2IRQBit = 1 << 1
+const (
+	// counter disabling the match interrupts
+	tmcNoMatch = 0xffffffff
 
-// timerTickPeriodUs is the Timer 2 interrupt period in microseconds (10 ms).
-const timerTickPeriodUs = 10000
+	// idleMaxNs bounds a single idle period, as nanotime must see the
+	// 32-bit counter of Timer 1 wrap, which takes 4295 seconds.
+	idleMaxNs = 1e9
+	idleMaxUs = idleMaxNs / 1000
+
+	// alarmCPUs has the interrupt of Timer 2 delivered to the first core.
+	alarmCPUs = 1 << 0
+)
 
 // nanotimeLast and nanotimeHigh provide software 64-bit extension of Timer 1.
-// Must be package-level variables since nanotime is called by the Go runtime
-// before package init() functions run.
+// Must be package-level since nanotime is called before package init().
 var nanotimeLast uint32
 var nanotimeHigh uint64
 
-// initTimers configures:
-//   - Timer 1: free-running 1 MHz countdown counter for nanotime
-//   - Timer 2: periodic overflow interrupt at timerTickPeriodUs for scheduler tick
-func initTimers() {
-	// Stop timers.
-	TIMER.WriteCTRLCLR(tmcT1En | tmcT1OvfIRQ | tmcT2En | tmcT2OvfIRQ)
+var timersStarted bool
 
-	// Timer 1: free-running 1 MHz countdown from 0xFFFFFFFF.
-	TIMER.WriteT1RELOAD(0xFFFFFFFF)
-	TIMER.WriteT1MATCH1(0xFFFFFFFF)
-	TIMER.WriteT1MATCH2(0xFFFFFFFF)
-	TIMER.WriteT1STATUS(0xFFFFFFFF)
-	nanotimeLast = 0xFFFFFFFF
+// idleNs is the time spent in [idle].
+var idleNs int64
+
+// initTimers starts Timer 1 as free-running 1 MHz countdown counter for
+// nanotime. The runtime random number generator needs it before Init.
+func initTimers() {
+	if timersStarted {
+		return
+	}
+
+	timersStarted = true
+
+	TIMER.WriteCTRLCLR(tmcT1Mask | tmcT2Mask)
+
+	TIMER.WriteT1RELOAD(0xffffffff)
+	TIMER.WriteT1MATCH1(tmcNoMatch)
+	TIMER.WriteT1MATCH2(tmcNoMatch)
+	TIMER.WriteT1STATUS(0xffffffff)
+	nanotimeLast = 0xffffffff
 	nanotimeHigh = 0
 
-	// Timer 2: 1 MHz periodic with overflow interrupt every timerTickPeriodUs µs.
-	TIMER.WriteT2RELOAD(timerTickPeriodUs - 1)
-	TIMER.WriteT2MATCH1(0xFFFFFFFF)
-	TIMER.WriteT2MATCH2(0xFFFFFFFF)
-	TIMER.WriteT2STATUS(timerTickPeriodUs - 1)
+	TIMER.WriteT2MATCH1(tmcNoMatch)
+	TIMER.WriteT2MATCH2(tmcNoMatch)
 
-	// Enable both timers.
-	TIMER.WriteCTRL((tmcT1En | tmcT1_1MHz) | (tmcT2En | tmcT2_1MHz | tmcT2OvfIRQ))
+	TIMER.WriteCTRL(tmcT1En | tmcT1_1MHz)
 }
 
-// AckTimerIRQ clears the Timer 2 overflow interrupt status bit (TMC34 bit 1).
-// Must be called from the interrupt service routine.
-func AckTimerIRQ() {
-	TIMER.WriteIRQSTATUS(T2IRQBit)
+// initAlarm routes the interrupt of Timer 2, the alarm which wakes up the CPU
+// from idle, to the GIC.
+func initAlarm() {
+	GIC.SetInterruptTarget(TIMER2_IRQ, alarmCPUs)
+	GIC.EnableInterrupt(TIMER2_IRQ)
+}
+
+// startAlarm raises the Timer 2 interrupt once after the argument number of
+// microseconds, which must not be zero.
+func startAlarm(us uint32) {
+	// the counter is reloaded when disabled
+	TIMER.WriteCTRLCLR(tmcT2Mask)
+	TIMER.WriteT2RELOAD(us - 1)
+	TIMER.WriteT2STATUS(us - 1)
+	// setting the bits of Timer 1 again has no effect on the SoC, but
+	// emulators clear the bits that are not written
+	TIMER.WriteCTRL(TIMER.ReadCTRL() | tmcT2En | tmcT2_1MHz | tmcT2OvfIRQ)
+}
+
+// stopAlarm disarms Timer 2 and discards its interrupt, which leaves the GIC
+// with it.
+func stopAlarm() {
+	TIMER.WriteCTRLCLR(tmcT2Mask)
+	TIMER.WriteIRQSTATUS(tmcT2IRQ)
+}
+
+// idle halts the CPU until the argument time, in nanoseconds on the nanotime
+// clock, or any interrupt. It implements runtime/goos.Idle.
+func idle(until int64) {
+	start := nanotime()
+	d := until - start
+	us := int64(idleMaxUs)
+
+	if d <= 0 {
+		return
+	} else if d < idleMaxNs {
+		us = (d + 999) / 1000
+	}
+
+	startAlarm(uint32(us))
+	ARM.WaitInterrupt()
+	stopAlarm()
+
+	idleNs += nanotime() - start
+}
+
+// IdleTime returns the cumulative time spent halted, in nanoseconds.
+func IdleTime() int64 {
+	return idleNs
 }
 
 //go:linkname nanotime runtime/goos.Nanotime
 func nanotime() int64 {
-	// Timer 1 counts DOWN at 1 MHz; each tick = 1 µs = 1000 ns.
 	now := TIMER.ReadT1STATUS()
 	if now > nanotimeLast {
-		nanotimeHigh += uint64(0xFFFFFFFF) + 1
+		nanotimeHigh += uint64(math.MaxUint32) + 1
 	}
 	nanotimeLast = now
-	elapsed := nanotimeHigh + uint64(0xFFFFFFFF-now)
+	elapsed := nanotimeHigh + uint64(math.MaxUint32-now)
 	return int64(elapsed * 1000)
 }
