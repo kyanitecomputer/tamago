@@ -51,6 +51,12 @@ const (
 	CTRL_CLK_1MHZ     = 4
 	CTRL_RESET_ENABLE = 1
 	CTRL_ENABLE       = 0
+
+	// WDT_RESET_MASK is the reset mask register of the AST2500. The AST2400
+	// has it in the SCU, later SoCs have more blocks than fit in it.
+	WDT_RESET_MASK = 0x1c
+	// RESET_MASK_PWM resets the PWM and fan tachometer controller.
+	RESET_MASK_PWM = 17
 )
 
 // counter frequency
@@ -107,6 +113,19 @@ func (hw *WDT) Start(timeout time.Duration, mode ResetMode) {
 		1<<CTRL_ENABLE
 
 	hw.write(WDT_CTRL, ctrl)
+}
+
+// ResetMask returns which blocks a [ResetSoC] of this watchdog resets, a bit for
+// each (WDT1C). Only the AST2500 is supported.
+func (hw *WDT) ResetMask() uint32 {
+	return reg.Read(hw.Base + WDT_RESET_MASK)
+}
+
+// SetResetMask selects which blocks a [ResetSoC] of this watchdog resets. The
+// selection survives the reset, only SRST# restores the default. Only the
+// AST2500 is supported.
+func (hw *WDT) SetResetMask(mask uint32) {
+	hw.write(WDT_RESET_MASK, mask)
 }
 
 // Kick restarts the counter from the timeout set by [WDT.Start].
